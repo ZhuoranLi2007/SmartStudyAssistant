@@ -1,15 +1,11 @@
-import { common } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
 import { audio } from '@kit.AudioKit';
 
-export type RecordingResultHandler = (filePath: string) => void;
+export type RecordingResultHandler = (wavBuffer: ArrayBuffer) => void;
 export type RecordingErrorHandler = (message: string) => void;
 
 class AudioRecorderService {
   private static instance: AudioRecorderService;
   private audioCapturer: audio.AudioCapturer | null = null;
-  private outputPath: string = '';
-  private outputFd: number = -1;
   private isRecordingFlag: boolean = false;
   private resultHandler: RecordingResultHandler | null = null;
   private errorHandler: RecordingErrorHandler | null = null;
@@ -31,19 +27,12 @@ class AudioRecorderService {
     return canIUse('SystemCapability.Multimedia.Audio.Capturer');
   }
 
-  async startRecording(context: common.UIAbilityContext, onResult: RecordingResultHandler,
+  async startRecording(onResult: RecordingResultHandler,
     onError?: RecordingErrorHandler): Promise<boolean> {
     if (this.isRecordingFlag) return false;
     this.resultHandler = onResult;
     this.errorHandler = onError || null;
     try {
-      const cacheDir: string = context.cacheDir;
-      this.outputPath = `${cacheDir}/speech_${Date.now()}.wav`;
-      console.info(`AudioRecorder: 输出路径=${this.outputPath}`);
-      const file: fileIo.File = fileIo.openSync(this.outputPath,
-        fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
-      this.outputFd = file.fd;
-
       const audioStreamParams: audio.AudioStreamInfo = {
         samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000,
         channels: audio.AudioChannel.CHANNEL_1,
@@ -93,7 +82,8 @@ class AudioRecorderService {
   }
 
   private async writePcmToWav(): Promise<void> {
-    if (!this.audioCapturer) return;
+    const capturer: audio.AudioCapturer | null = this.audioCapturer;
+    if (!capturer) return;
     const bufferSize: number = 3200; // 100ms @ 16kHz 16bit mono
     const sampleRate: number = 16000;
     const channels: number = 1;
@@ -105,7 +95,8 @@ class AudioRecorderService {
 
     try {
       while (this.isRecordingFlag && totalBytes < maxBytes) {
-        const chunk: ArrayBuffer = await this.audioCapturer.read(bufferSize, true);
+        const chunk: ArrayBuffer = await capturer.read(bufferSize, true);
+        if (this.audioCapturer !== capturer) return;
         if (chunk && chunk.byteLength > 0) {
           pcmChunks.push(chunk);
           totalBytes += chunk.byteLength;
@@ -114,6 +105,7 @@ class AudioRecorderService {
       }
     } catch (error) {
       const err: Error = error as Error;
+      if (this.audioCapturer !== capturer) return;
       if (this.isRecordingFlag) {
         console.error(`读取PCM数据失败: ${err.message}`);
       }
@@ -157,21 +149,8 @@ class AudioRecorderService {
       offset += chunk.byteLength;
     }
 
-    try {
-      fileIo.writeSync(this.outputFd, wavBuffer);
-      fileIo.closeSync(this.outputFd);
-      this.outputFd = -1;
-    } catch (error) {
-      const err: Error = error as Error;
-      console.error(`写入WAV文件失败: ${err.message}`);
-      this.deleteOutputFile();
-      return;
-    }
-
-    const path: string = this.outputPath;
-    this.outputPath = '';
     if (this.resultHandler) {
-      this.resultHandler(path);
+      this.resultHandler(wavBuffer);
     }
   }
 
@@ -200,8 +179,8 @@ class AudioRecorderService {
     }
   }
 
-  async stopRecording(): Promise<string> {
-    if (!this.isRecordingFlag) return '';
+  async stopRecording(): Promise<void> {
+    if (!this.isRecordingFlag) return;
     this.isRecordingFlag = false;
     try {
       if (this.audioCapturer) {
@@ -215,16 +194,10 @@ class AudioRecorderService {
         await this.audioCapturer.release();
         this.audioCapturer = null;
       }
-      if (this.outputFd >= 0) {
-        fileIo.closeSync(this.outputFd);
-        this.outputFd = -1;
-      }
-      return this.outputPath;
     } catch (error) {
       const err: Error = error as Error;
       console.error(`停止录音失败: ${err.message}`);
       this.releaseCapturer();
-      return '';
     }
   }
 
@@ -242,7 +215,6 @@ class AudioRecorderService {
       console.error(`取消录音失败: ${err.message}`);
     }
     this.releaseCapturer();
-    this.deleteOutputFile();
   }
 
   private releaseCapturer(): void {
@@ -250,18 +222,7 @@ class AudioRecorderService {
       try { this.audioCapturer.release(); } catch (_error) {}
       this.audioCapturer = null;
     }
-    if (this.outputFd >= 0) {
-      try { fileIo.closeSync(this.outputFd); } catch (_error) {}
-      this.outputFd = -1;
-    }
     this.writeTask = null;
-  }
-
-  private deleteOutputFile(): void {
-    if (this.outputPath) {
-      try { fileIo.unlinkSync(this.outputPath); } catch (_error) {}
-      this.outputPath = '';
-    }
   }
 }
 

@@ -1,5 +1,4 @@
 import { abilityAccessCtrl, bundleManager, common, Permissions } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
@@ -147,15 +146,15 @@ class SpeechAiService {
     return audioRecorderService.isRecordingSupported();
   }
 
-  async startBackendRecording(context: common.UIAbilityContext, onResult: BackendAsrResultHandler,
+  async startBackendRecording(onResult: BackendAsrResultHandler,
     onError?: BackendAsrErrorHandler): Promise<boolean> {
     this.backendResultHandler = onResult;
     this.backendErrorHandler = onError || null;
     audioRecorderService.setMaxDuration(60000);
     console.info('SpeechAiService: 尝试启动后端录音');
-    const started: boolean = await audioRecorderService.startRecording(context,
-      (filePath: string): void => {
-        void this.handleRecordingComplete(filePath);
+    const started: boolean = await audioRecorderService.startRecording(
+      (fileBuffer: ArrayBuffer): void => {
+        void this.handleRecordingComplete(fileBuffer);
       },
       (message: string): void => {
         if (this.backendErrorHandler) this.backendErrorHandler(message);
@@ -165,9 +164,9 @@ class SpeechAiService {
     return started;
   }
 
-  private async handleRecordingComplete(filePath: string): Promise<void> {
+  private async handleRecordingComplete(fileBuffer: ArrayBuffer): Promise<void> {
     try {
-      const text: string = await this.uploadAudioToBackend(filePath);
+      const text: string = await this.uploadAudioToBackend(fileBuffer);
       if (text) {
         if (this.backendResultHandler) this.backendResultHandler(text);
       } else {
@@ -177,20 +176,12 @@ class SpeechAiService {
       const err: Error = error as Error;
       console.error(`后端语音识别失败: ${err.message}`);
       if (this.backendErrorHandler) this.backendErrorHandler(`语音识别失败: ${err.message}`);
-    } finally {
-      this.deleteAudioFile(filePath);
     }
   }
 
-  private async uploadAudioToBackend(filePath: string): Promise<string> {
+  private async uploadAudioToBackend(fileBuffer: ArrayBuffer): Promise<string> {
     const client = http.createHttp();
     try {
-      const file: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
-      const stat = fileIo.statSync(filePath);
-      const fileBuffer: ArrayBuffer = new ArrayBuffer(stat.size);
-      fileIo.readSync(file.fd, fileBuffer);
-      fileIo.closeSync(file.fd);
-
       const boundary: string = `Boundary_${Date.now()}`;
       const fileName: string = 'audio.wav';
       const token: string = AppStorage.get<string>(AppStorageKeys.AUTH_TOKEN) || '';
@@ -243,10 +234,6 @@ class SpeechAiService {
 
   cancelBackendRecording(): void {
     audioRecorderService.cancelRecording();
-  }
-
-  private deleteAudioFile(filePath: string): void {
-    try { fileIo.unlinkSync(filePath); } catch (_error) {}
   }
 
   private async ensureTtsEngine(): Promise<boolean> {
