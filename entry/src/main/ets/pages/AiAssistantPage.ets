@@ -440,7 +440,7 @@ export struct AiAssistantPage {
       this.asrHasResult = false;
 
       // 长语音优先交给后端识别；无法启动时再回退到设备原生 ASR。
-      const backendStarted: boolean = await speechAiService.startBackendRecording(this.context(),
+      const backendStarted: boolean = await speechAiService.startBackendRecording(
         (text: string): void => {
           this.isRecording = false;
           this.asrHasResult = true;
